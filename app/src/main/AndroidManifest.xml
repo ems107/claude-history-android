@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- The page vibrates under a pressed key, and a WebView only may if the app may. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- Everything below is for the one thing the web app cannot do itself. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

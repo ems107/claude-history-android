@@ -42,6 +42,7 @@ When there is a new version, Settings offers it: the APK is downloaded, checked 
 | Run in the background without battery restrictions | the connection is dropped while the screen is off, so stops arrive late or not at all |
 | Install unknown apps | only the self-update; you can always install the APK by hand instead |
 | Start at boot | the app has to be opened by hand after every restart |
+| Vibrate | the terminal's keys do not shake the phone when you press them |
 
 It keeps **one permanent low-priority notification** while it is watching. That is not a choice: Android only lets an app hold a connection in the background if it shows one. It is not wasted, either — it carries the totals, and pulled open it lists every server with its own.
 
