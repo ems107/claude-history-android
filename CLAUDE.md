@@ -10,7 +10,7 @@ Kotlin + Jetpack Compose, one module, no server side of its own. All four halves
 
 ## The other repository
 
-`C:\Users\Edgar\Git\.claude-history` on this machine. **Read it, never write to it** — not the code, not the docs, not its dev instance, not its release. What this app needs from that API is written down once in [docs/AI_SERVER_CONTRACT.md](docs/AI_SERVER_CONTRACT.md); read that first, and go to the server's own `docs/` only for the reasoning behind it.
+`C:\Claude\repos\ia\claude-history` on this machine. **Read it, never write to it** — not the code, not the docs, not its dev instance, not its release. What this app needs from that API is written down once in [docs/AI_SERVER_CONTRACT.md](docs/AI_SERVER_CONTRACT.md); read that first, and go to the server's own `docs/` only for the reasoning behind it.
 
 ## Where the code is
 
@@ -30,7 +30,7 @@ One Gradle module, `app/`, one package, `io.github.ems107.claudehistory`, and **
 | Command | What it does |
 | --- | --- |
 | `.\gradlew :app:assembleDebug` | debug APK in `app\build\outputs\apk\debug\` |
-| `.\gradlew :app:assembleRelease` | **signed** release APK — needs `keystore.properties`, which is not in the repo |
+| `.\gradlew :app:assembleRelease` | **signed** release APK — needs the signing key, which is not in the repo; without it the build fails and says where it looked |
 | `adb -s <device> install -r <apk>` | install over the previous build |
 | `adb -s <device> logcat -s claude-history` | the logs; there is nothing else to read |
 | `adb -s <device> exec-out screencap -p > shot.png` | how the UI is checked — there is no emulator here |
@@ -49,8 +49,8 @@ The wrapper needs a JDK and the SDK path comes from `local.properties`. Neither 
 - **Watching is not one of those calls — it is what the app is for — and it is not gated by the notification switches.** Every ENABLED server gets a held stream, plus a read of the bell and of what is live whenever that stream says either moved. Turning a server's notifications off makes it *quiet*, not *unwatched*: its counts are worth the same, and a preference flipped at the desk arrives on the next event. The permanent notice says `· muted` on the line of any server that is being watched but will not speak.
 - **A server has three states, not two, and the third is `enabled`.** Switched off in its own settings it is not connected to, not counted, not a line on the notice and not openable — the app behaves as though it were not there, while keeping the address and the password that were expensive to type. So **switching a server off, or removing it, is what stops the app talking to it**; muting never does. It costs no branch in `WatchService`, and that is the point: the two collectors see `servers.watched()`, so a server going off reaches `syncJobs` as absent and takes the path a deleted one takes.
 - **Plain HTTP is deliberate, not an oversight.** claude-history has no HTTPS by design, so `network_security_config.xml` permits cleartext. Never "fix" it.
-- **The signing key never enters the repository.** `keystore.properties` and the `.jks` are both gitignored, and both must be backed up: an update installs over the app only if it carries the same signature.
-- **The debug build is signed with the RELEASE key wherever one is configured**, and that is not a convenience. Android refuses to install an APK whose signature differs from the installed one, so a debug build carrying the *debug* key can only be replaced by uninstalling first — which takes the configured servers and their passwords with it, because the key that encrypted them lives and dies with the install. A fresh clone with no `keystore.properties` still builds debug APKs; those are the ones that cannot be upgraded into.
+- **The signing key never enters the repository.** `keystore.properties` and the `.jks` are read from `C:\Claude\secrets\claude-history-android`, or from the folder in `CLAUDE_HISTORY_ANDROID_SECRETS_DIR`; do not copy them here. The `.gitignore` entries are only a safety net. Both must be backed up: an update installs over the app only if it carries the same signature.
+- **The debug build is signed with the RELEASE key wherever one is configured**, and that is not a convenience. Android refuses to install an APK whose signature differs from the installed one, so a debug build carrying the *debug* key can only be replaced by uninstalling first — which takes the configured servers and their passwords with it, because the key that encrypted them lives and dies with the install. A machine without that folder still builds debug APKs; those are the ones that cannot be upgraded into.
 - **NEVER cut a release on your own initiative.** Building and testing an APK is not publishing one. Tag and release only when the user asks for it in that turn.
 - **minSdk 28 is a real floor**, not a formality: the everyday test device is an Urovo DT50 on Android 9. Anything gated on a newer API must degrade there, never crash.
 - **Ask for no permission the app does not need.** In particular there is no location permission, which is what reading the Wi-Fi SSID would cost — the URL failover remembers what worked instead of learning where it is.

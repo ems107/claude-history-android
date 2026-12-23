@@ -39,8 +39,12 @@ function Fail($message) {
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { Fail "Version must be X.Y.Z, got '$Version'." }
 if (-not (Test-Path $NotesFile)) { Fail "No notes file at $NotesFile." }
-if (-not (Test-Path (Join-Path $root 'keystore.properties'))) {
-    Fail "No keystore.properties: the release would be unsigned, and an unsigned build cannot install over an installed one."
+# The same lookup as app/build.gradle.kts, checked before anything is touched.
+$secretsDir = $env:CLAUDE_HISTORY_ANDROID_SECRETS_DIR
+if ([string]::IsNullOrWhiteSpace($secretsDir)) { $secretsDir = 'C:\Claude\secrets\claude-history-android' }
+$keystoreFile = Join-Path $secretsDir 'keystore.properties'
+if (-not (Test-Path -LiteralPath $keystoreFile)) {
+    Fail "No ${keystoreFile}: the release would be unsigned, and an unsigned build cannot install over an installed one."
 }
 
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()

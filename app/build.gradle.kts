@@ -7,14 +7,23 @@ plugins {
 }
 
 /**
- * The signing key never lives in this repository. `keystore.properties` is
- * gitignored and points at a file outside it, so a fresh clone can build debug
- * APKs and nothing else -- which is the right default, because a release
- * signed with a different key cannot install over an existing one.
+ * The signing key never lives in this repository, and neither does
+ * `keystore.properties`: both are read from a folder outside it, so a machine
+ * without that folder can build debug APKs and nothing else -- which is the
+ * right default, because a release signed with a different key cannot install
+ * over an existing one. `scripts/release.ps1` looks in the same place.
  */
+val secretsDir = rootProject.file(
+    providers.environmentVariable("CLAUDE_HISTORY_ANDROID_SECRETS_DIR").orNull?.ifBlank { null }
+        ?: "C:/Claude/secrets/claude-history-android"
+)
+val keystoreFile = secretsDir.resolve("keystore.properties")
 val keystoreProperties = Properties().apply {
-    val file = rootProject.file("keystore.properties")
-    if (file.exists()) file.inputStream().use { load(it) }
+    if (keystoreFile.exists()) keystoreFile.inputStream().use { load(it) }
+}
+val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
+if (!hasReleaseKey) {
+    logger.warn("No release key in $keystoreFile: debug APKs get the debug key and cannot be upgraded into.")
 }
 
 android {
@@ -33,7 +42,7 @@ android {
     }
 
     signingConfigs {
-        if (keystoreProperties.getProperty("storeFile") != null) {
+        if (hasReleaseKey) {
             create("release") {
                 storeFile = file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
@@ -70,6 +79,14 @@ android {
     }
 }
 
+// Without the key AGP would happily produce an unsigned release APK, which
+// installs nowhere. Better to stop and say where the key was looked for.
+if (!hasReleaseKey) {
+    val message = "No release key in $keystoreFile. Set CLAUDE_HISTORY_ANDROID_SECRETS_DIR to the folder that has keystore.properties."
+    tasks.matching { it.name == "packageRelease" }.configureEach {
+        doFirst { throw GradleException(message) }
+    }
+}
 
 dependencies {
     implementation(libs.androidx.core.ktx)
