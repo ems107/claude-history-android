@@ -67,8 +67,15 @@ object Notifications {
 
     fun keyOf(serverId: String, sessionId: String): String = "$serverId|$sessionId"
 
-    /** Stable per session and server, so the same stop always lands on the same row. */
-    fun idOf(key: String): Int = key.hashCode() and 0x7FFFFFFF
+    /**
+     * One id per STOP, posted under a tag that is the session's key.
+     *
+     * Not one per session: a read notification carries a timeout, and Android
+     * keeps that alarm by tag and id and does NOT drop it when the notification
+     * is updated with none. On a shared id, the clock of a stop already read
+     * would take away the next one, unread.
+     */
+    fun idOf(at: Long): Int = at.hashCode()
 }
 
 /**
@@ -76,15 +83,18 @@ object Notifications {
  *
  * A row that appears is raised, a row that merely persists is left alone, and a
  * row the bell FORGETS -- because somebody attended that session, wherever they
- * were -- is not taken away. It stays, marked read, until a finger removes it.
+ * were -- is not taken away with it. It stays [READ_STAYS_MS] longer, marked read
+ * and counting down, unless a finger removes it first.
  *
  * That last part is a deliberate departure from mirroring, and it is worth the
  * words. A notification that withdraws itself is a phone that buzzes, and then
  * has nothing to show for it by the time you reach it: the stop happened, it was
  * attended at the desk, and the only trace of either is gone. Marked read, the
  * same sequence tells you both things -- there WAS something, and it is dealt
- * with -- which is the sentence the shade was buzzing to say. Nothing is dismissed
- * on the server for this. The mark is drawn here and it is only ever drawn here.
+ * with -- which is the sentence the shade was buzzing to say. Said once is enough,
+ * though: what somebody dealt with is not worth a finger of yours as well, so it
+ * leaves on its own. An UNREAD one never does. Nothing is dismissed on the server
+ * for any of this. The mark is drawn here and it is only ever drawn here.
  *
  * A PREFERENCE hiding a row is not the bell forgetting it, and still withdraws:
  * muting a server, or switching off one of its two kinds, is somebody asking not
@@ -108,9 +118,9 @@ object Notifications {
  * broadcast and a broadcast takes its time, so the second guard is the shade
  * itself, and nothing is patched onto a notification that is no longer on it.
  *
- * Nothing here is persisted, and nothing needs to be. A read notification that
- * outlives this process is left sitting on the shade with nobody remembering it,
- * which is exactly what it was asked to do: stay until it is taken away.
+ * Nothing here is persisted, and nothing needs to be. The countdown of a read
+ * notification is the system's, drawn and enforced by it, so one that outlives
+ * this process still leaves on time with nobody here remembering it.
  */
 class Reconciler(private val context: Context) {
 
@@ -144,7 +154,6 @@ class Reconciler(private val context: Context) {
         // meant to run for days -- and with it the rule that this exact stop is
         // never to be raised again, long after the bell forgot it.
         (shown.keys + acknowledged.keys).filter { it.startsWith(prefix) && it !in wantedByKey }.forEach { key ->
-            val id = Notifications.idOf(key)
             val before = shown[key]
             // Marked read only when the BELL let it go and the preferences would
             // still have drawn it. Both halves matter: a preference is somebody
@@ -152,13 +161,13 @@ class Reconciler(private val context: Context) {
             // marked just as much as to one that never was -- muting a server
             // clears its notifications, which is what it has always done.
             if (key !in listed && before != null && wants(prefs, before.row)) {
-                // Already marked: it has said everything it is going to say, and
-                // the only thing left to happen to it is a finger.
+                // Already marked, and already counting down: posting it again would
+                // start its clock over on every event.
                 if (before.read) return@forEach
                 // The same guard a late quote gets. Posting to an id the shade no
                 // longer holds arrives as a NEW notification, with all the noise
                 // of one -- and this one carries no news whatsoever.
-                if (onScreen == null || id in onScreen) {
+                if (onScreen == null || Notifications.idOf(before.at) in onScreen[key].orEmpty()) {
                     val print = fingerprint(server, before.row, read = true)
                     if (post(server, key, before.row, quietly = true, read = true)) {
                         shown[key] = before.copy(print = print, read = true)
@@ -167,8 +176,10 @@ class Reconciler(private val context: Context) {
                     }
                 }
             }
-            if (shown.remove(key) != null) Log.i(TAG, "withdrew " + key)
-            manager.cancel(id)
+            shown.remove(key)?.let {
+                manager.cancel(key, Notifications.idOf(it.at))
+                Log.i(TAG, "withdrew " + key)
+            }
             acknowledged.remove(key)
         }
 
@@ -176,26 +187,33 @@ class Reconciler(private val context: Context) {
             if (acknowledged[key] == row.at) return@forEach
             val before = shown[key]
             val print = fingerprint(server, row, read = false)
-            if (before?.at == row.at && before.print == print) return@forEach
+            // A stop that was read stays read, even if the bell lists it again --
+            // un-hiding its project over there does that. Its clock is running and
+            // cannot be stopped, so drawing it as unread would only lose it later.
+            if (before?.at == row.at && (before.read || before.print == print)) return@forEach
 
-            val id = Notifications.idOf(key)
+            val id = Notifications.idOf(row.at)
+            val held = onScreen?.get(key).orEmpty()
             val patch = before != null && before.at == row.at
             // Off the shade already: it was attended to, and the acknowledgement
             // is merely still in flight. Remember the words so this is not tried
             // again on the next event, and raise nothing -- posting to an id the
             // system no longer holds arrives as a NEW notification, with all the
             // noise of one.
-            if (patch && onScreen != null && id !in onScreen) {
+            if (patch && onScreen != null && id !in held) {
                 shown[key] = Shown(row.at, print, row)
                 return@forEach
             }
-            // A stop nothing here remembers whose row is on the shade FOR THAT
-            // SAME STOP is this process having been restarted underneath it:
-            // update it, and do not announce a stop the phone announced before
-            // it died. A different `at` under the same id is the other case --
-            // a read leftover, with a genuinely new stop landing on top of it --
-            // and that one has to be heard.
-            val quietly = patch || (before == null && onScreen != null && onScreen[id] == row.at)
+            // A stop nothing here remembers that is nevertheless on the shade is
+            // this process having been restarted underneath it: update it, and do
+            // not announce a stop the phone announced before it died.
+            val quietly = patch || (before == null && id in held)
+            // One notification per session. An EARLIER stop of this one, read or
+            // not, makes way for the new one, which is posted as its own and so is
+            // heard. The shade is asked as well as the memory because a restarted
+            // process no longer remembers what it left there.
+            (held + listOfNotNull(before?.let { Notifications.idOf(it.at) }) - id)
+                .forEach { manager.cancel(key, it) }
             if (!post(server, key, row, quietly, read = false)) return@forEach
             Log.i(TAG, (if (quietly) "redrew " else "raised ") + row.kind + " for " + (row.title ?: row.sessionId))
             shown[key] = Shown(row.at, print, row)
@@ -217,11 +235,18 @@ class Reconciler(private val context: Context) {
         else -> false
     }
 
-    /** Swiped away or opened: seen, and not to be raised again for the same stop. */
+    /**
+     * Swiped away, opened, or run out of time: seen, and not to be raised again
+     * for the same stop.
+     *
+     * Only for THAT stop. This arrives as a broadcast, and by the time it does the
+     * session may have stopped again, which is a notification nobody has seen.
+     */
     fun acknowledge(key: String, at: Long) {
+        manager.cancel(key, Notifications.idOf(at))
+        if ((shown[key]?.at ?: at) != at) return
         acknowledged[key] = at
         shown.remove(key)
-        manager.cancel(Notifications.idOf(key))
     }
 
     /**
@@ -236,33 +261,28 @@ class Reconciler(private val context: Context) {
     fun forget(serverId: String) {
         val prefix = serverId + "|"
         (shown.keys + acknowledged.keys).filter { it.startsWith(prefix) }.forEach { key ->
-            manager.cancel(Notifications.idOf(key))
-            shown.remove(key)
+            shown.remove(key)?.let { manager.cancel(key, Notifications.idOf(it.at)) }
             acknowledged.remove(key)
         }
     }
 
     fun forgetAll() {
-        shown.keys.toList().forEach { manager.cancel(Notifications.idOf(it)) }
+        shown.forEach { (key, stop) -> manager.cancel(key, Notifications.idOf(stop.at)) }
         shown.clear()
         acknowledged.clear()
     }
 
     /**
-     * Which of our notifications the shade is holding and WHICH STOP each one is
-     * for, or null for "could not ask" -- which is not the same as "none", and
-     * the difference decides whether a late quote is drawn or dropped.
-     *
-     * The stop comes back as `when`, which is the `at` [post] set. Since a read
-     * notification stays on the shade after its row has left the bell, "on the
-     * shade and not remembered here" stopped meaning only one thing: it is a
-     * restarted process for the same stop, or a leftover with a new stop landing
-     * on it. The `at` is what tells those apart.
+     * The stops the shade is holding, as ids by session key, or null for "could
+     * not ask" -- which is not the same as "none", and the difference decides
+     * whether a late quote is drawn or dropped.
      */
-    private fun onScreen(): Map<Int, Long>? = runCatching {
+    private fun onScreen(): Map<String, Set<Int>>? = runCatching {
         context.getSystemService(NotificationManager::class.java)
             ?.activeNotifications
-            ?.associate { it.id to it.notification.`when` }
+            ?.filter { it.tag != null }
+            ?.groupBy({ it.tag }, { it.id })
+            ?.mapValues { it.value.toSet() }
     }.getOrNull()
 
     /**
@@ -281,7 +301,7 @@ class Reconciler(private val context: Context) {
             .hashCode()
 
     private fun post(server: Server, key: String, row: StoppedRow, quietly: Boolean, read: Boolean): Boolean {
-        val id = Notifications.idOf(key)
+        val id = Notifications.idOf(row.at)
         val needsYou = row.kind == KIND_NEEDS_YOU
 
         val open = Intent(context, MainActivity::class.java).apply {
@@ -301,7 +321,7 @@ class Reconciler(private val context: Context) {
             data = android.net.Uri.parse("claude-history://dismiss/$key")
         }
 
-        val notification = NotificationCompat.Builder(
+        val builder = NotificationCompat.Builder(
             context,
             if (needsYou) Notifications.CHANNEL_NEEDS_YOU else Notifications.CHANNEL_FINISHED,
         )
@@ -344,10 +364,19 @@ class Reconciler(private val context: Context) {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
-            .build()
+
+        // The system's own timeout rather than a timer here: it outlives this
+        // process and it fires in Doze. The countdown takes the place of the time
+        // the stop happened, which is what stops mattering once it is read.
+        if (read) {
+            builder.setTimeoutAfter(READ_STAYS_MS)
+                .setWhen(System.currentTimeMillis() + READ_STAYS_MS)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+        }
 
         return try {
-            manager.notify(id, notification)
+            manager.notify(key, id, builder.build())
             true
         } catch (_: SecurityException) {
             // The notification permission was refused or revoked. Nothing to do
@@ -440,6 +469,9 @@ class Reconciler(private val context: Context) {
 
     private companion object {
         const val TAG = "claude-history"
+
+        /** How long a notification read somewhere else stays, saying so. */
+        const val READ_STAYS_MS = 5 * 60_000L
 
         /** Roughly what an expanded notification draws before it runs out of shade. */
         const val QUOTE_MAX = 300

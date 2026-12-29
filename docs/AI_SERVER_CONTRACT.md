@@ -56,7 +56,7 @@ An OkHttp `CookieJar` sees none of the browser semantics, which is what makes sh
 
 The bell only ever holds sessions seen to **leave** `busy` while that server process was running, and it holds them in RAM. **A server restart empties it.**
 
-Four things withdraw a row on the server — visiting the session, dismissing it, clearing the bell, and the `claude` process going away — and all four reach us as the row simply not being in the next answer. **The row leaving is not the notification leaving.** The phone keeps it, marked read, until somebody takes it away: what the row's disappearance actually says is "this was attended", and that is worth telling rather than erasing. A server restart therefore marks every notification read at once, which is the honest reading of it — nobody can act on those rows any more — and is in any case the defect worth having, since the alternative is the phone quietly emptying itself.
+Four things withdraw a row on the server — visiting the session, dismissing it, clearing the bell, and the `claude` process going away — and all four reach us as the row simply not being in the next answer. **The row leaving is not the notification leaving.** The phone keeps it five more minutes, marked read and counting down: what the row's disappearance actually says is "this was attended", and that is worth telling rather than erasing. A server restart therefore marks every notification read at once, and five minutes later they are gone, which is the honest reading of it: nobody can act on those rows any more.
 
 The row itself is gone by the time this is noticed, so `notify/Notifications.kt` keeps the last one it drew from. Nothing is dismissed on the server for any of it, and this app still never calls `/api/notifications/dismiss`.
 
